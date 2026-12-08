@@ -1,0 +1,3 @@
+app:
+  kafka:
+    application-created-topic: applications.created

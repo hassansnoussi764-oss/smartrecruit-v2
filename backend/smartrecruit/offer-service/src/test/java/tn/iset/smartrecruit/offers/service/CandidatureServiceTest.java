@@ -8,6 +8,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
 import tn.iset.smartrecruit.offers.exception.ConflictException;
 import tn.iset.smartrecruit.offers.exception.ResourceNotFoundException;
+import tn.iset.smartrecruit.offers.events.ApplicationCreatedEvent;
+import tn.iset.smartrecruit.offers.events.ApplicationCreatedPublisher;
 import tn.iset.smartrecruit.offers.model.ApplicationStatus;
 import tn.iset.smartrecruit.offers.model.Candidature;
 import tn.iset.smartrecruit.offers.model.OffreEmploi;
@@ -28,12 +30,13 @@ class CandidatureServiceTest {
     @Mock CandidatureRepository candidatureRepository;
     @Mock OffreEmploiRepository offreRepository;
     @Mock AuthFacade auth;
+    @Mock ApplicationCreatedPublisher eventPublisher;
 
     CandidatureService service;
 
     @BeforeEach
     void setUp() {
-        service = new CandidatureService(candidatureRepository, offreRepository, auth);
+        service = new CandidatureService(candidatureRepository, offreRepository, auth, eventPublisher);
         when(auth.currentUserId()).thenReturn("candidate@example.com");
     }
 
@@ -52,6 +55,10 @@ class CandidatureServiceTest {
 
         assertEquals(ApplicationStatus.PENDING, result.statut());
         assertEquals("offer-1", result.offreId());
+        verify(eventPublisher).publish(argThat((ApplicationCreatedEvent event) ->
+                "application-1".equals(event.applicationId())
+                        && "candidate@example.com".equals(event.candidateId())
+                        && "offer-1".equals(event.offerId())));
     }
 
     @Test

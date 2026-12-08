@@ -8,6 +8,7 @@ import tn.iset.smartrecruit.offers.dto.CandidatureResponse;
 import tn.iset.smartrecruit.offers.dto.CandidateAccessResponse;
 import tn.iset.smartrecruit.offers.dto.RecruiterApplicationStats;
 import tn.iset.smartrecruit.offers.dto.RecruiterCandidatureResponse;
+import tn.iset.smartrecruit.offers.events.ApplicationCreatedEvent;
 import tn.iset.smartrecruit.offers.exception.ConflictException;
 import tn.iset.smartrecruit.offers.exception.ResourceNotFoundException;
 import tn.iset.smartrecruit.offers.model.ApplicationStatus;
@@ -17,6 +18,7 @@ import tn.iset.smartrecruit.offers.model.OfferStatus;
 import tn.iset.smartrecruit.offers.repository.CandidatureRepository;
 import tn.iset.smartrecruit.offers.repository.OffreEmploiRepository;
 import tn.iset.smartrecruit.offers.security.AuthFacade;
+import tn.iset.smartrecruit.offers.events.ApplicationCreatedPublisher;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,6 +34,7 @@ public class CandidatureService {
     private final CandidatureRepository candidatureRepository;
     private final OffreEmploiRepository offreRepository;
     private final AuthFacade auth;
+    private final ApplicationCreatedPublisher eventPublisher;
 
     public CandidatureResponse apply(String offreId) {
         String candidatId = auth.currentUserId();
@@ -50,7 +53,10 @@ public class CandidatureService {
                 .build();
 
         try {
-            return CandidatureResponse.from(candidatureRepository.save(candidature), offre);
+            Candidature saved = candidatureRepository.save(candidature);
+            eventPublisher.publish(new ApplicationCreatedEvent(
+                    saved.getId(), saved.getCandidatId(), saved.getOffreId(), saved.getDateCandidature()));
+            return CandidatureResponse.from(saved, offre);
         } catch (DuplicateKeyException e) {
             throw new ConflictException("You have already applied to this offer");
         }

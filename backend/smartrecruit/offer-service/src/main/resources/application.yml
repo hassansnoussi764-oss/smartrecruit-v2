@@ -4,8 +4,15 @@ server:
     include-message: always
 
 spring:
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
   application:
     name: offer-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
   data:
     mongodb:
       uri: ${MONGODB_URI:mongodb://localhost:27017/smartrecruit_offers}
@@ -19,6 +26,15 @@ app:
     expiration-ms: 86400000
   cors:
     allowed-origins: http://localhost:4200
+  kafka:
+    application-created-topic: ${APPLICATION_CREATED_TOPIC:applications.created}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
 
 external-jobs:
   jooble:

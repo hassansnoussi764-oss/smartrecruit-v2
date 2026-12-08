@@ -1,0 +1,283 @@
+{
+  "info": {
+    "_postman_id": "b1c71e6e-42df-4f66-9e45-66c404d804dc",
+    "name": "SmartRecruit SOA backend checks",
+    "description": "Smoke tests for Config Server, Eureka, Gateway, FastAPI, protected Spring APIs, and the Kafka application notification flow. Set candidateEmail, candidatePassword, and offerId in collection variables before running the authenticated requests. Kafka delivery is asynchronous; wait a few seconds after submitting an application before reading notifications.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8085" },
+    { "key": "configUrl", "value": "http://localhost:8888" },
+    { "key": "eurekaUrl", "value": "http://localhost:8761" },
+    { "key": "ocrUrl", "value": "http://localhost:8083" },
+    { "key": "candidateEmail", "value": "" },
+    { "key": "candidatePassword", "value": "" },
+    { "key": "candidateToken", "value": "" },
+    { "key": "offerId", "value": "" },
+    { "key": "applicationId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Infrastructure",
+      "item": [
+        {
+          "name": "Config Server serves offer-service configuration",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{configUrl}}/offer-service/default"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Config Server responds successfully', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Eureka registry is reachable",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{eurekaUrl}}/eureka/apps"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Eureka registry responds successfully', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Gateway is healthy', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "FastAPI OpenAPI document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{ocrUrl}}/openapi.json"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('FastAPI OpenAPI is available', function () { pm.response.to.have.status(200); });",
+                  "pm.test('OpenAPI response is JSON', function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Candidate flow through Gateway",
+      "item": [
+        {
+          "name": "Login as candidate",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{candidateEmail}}\",\"motDePasse\":\"{{candidatePassword}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Candidate login succeeds', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('candidateToken', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Static Gateway route - list offer skills",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+            "url": "{{baseUrl}}/api/offres/competences?limit=5"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Static offer route succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Offer skills are returned as JSON', function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Find a published offer and save its ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+            "url": "{{baseUrl}}/api/offres?size=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Published offers can be listed', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const offers = pm.response.json().content;",
+                  "  pm.test('At least one published offer exists', function () { pm.expect(offers).to.be.an('array').that.is.not.empty; });",
+                  "  if (Array.isArray(offers) && offers.length > 0 && offers[0].id) {",
+                  "    pm.collectionVariables.set('offerId', offers[0].id);",
+                  "    console.log('Saved the first published offer ID to the offerId collection variable.');",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Discovery Gateway route - offer-service",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+            "url": "{{baseUrl}}/offer-service/api/offres/competences?limit=5"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Eureka discovery route succeeds', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit application and publish Kafka event",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+            "url": "{{baseUrl}}/api/candidatures/{{offerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Application is created', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('applicationId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read notifications consumed from Kafka",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+            "url": "{{baseUrl}}/api/notifications/applications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Candidate notifications are accessible', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Notification response is JSON', function () { pm.response.to.be.json; });",
+                  "if (pm.response.code === 200) {",
+                  "  const notifications = pm.response.json();",
+                  "  const submittedApplicationId = pm.collectionVariables.get('applicationId');",
+                  "  if (submittedApplicationId) {",
+                  "    pm.test('Notification for the submitted application has arrived', function () {",
+                  "      pm.expect(notifications.some(function (item) { return item.applicationId === submittedApplicationId; })).to.be.true;",
+                  "    });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Security checks",
+          "item": [
+            {
+              "name": "Reject request without a login token (expect 401)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/api/offres/competences?limit=5"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Anonymous request is rejected with 401', function () { pm.response.to.have.status(401); });"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Candidate cannot open recruiter endpoint (expect 403)",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{candidateToken}}" }],
+                "url": "{{baseUrl}}/api/recruteur/offres"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Candidate role is forbidden from recruiter API', function () { pm.response.to.have.status(403); });"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+server:
+  port: ${GATEWAY_PORT:8085}
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: true
+              lower-case-service-id: true
+              include-expression: "serviceId matches '(?i)auth-service|cv-service|offer-service'"
+          routes:
+            - id: auth-api
+              uri: lb://auth-service
+              predicates:
+                - Path=/api/auth/**,/api/admin/**,/api/notifications/**
+            - id: cv-api
+              uri: lb://cv-service
+              predicates:
+                - Path=/api/cv/**,/api/profil/**,/api/matching/**,/api/preparations/**
+            - id: cv-recruiter-data
+              uri: lb://cv-service
+              predicates:
+                - Path=/api/recruteur/candidatures/*/profil,/api/recruteur/candidatures/*/cv
+            - id: auth-recruiter-candidate
+              uri: lb://auth-service
+              predicates:
+                - Path=/api/recruteur/candidatures/*/candidate
+            - id: offer-api
+              uri: lb://offer-service
+              predicates:
+                - Path=/api/offres/**,/api/offres-externes/**,/api/candidatures/**,/api/entreprises/**,/api/recruteur/offres/**,/api/recruteur/entreprise/**,/api/recruteur/candidatures/**
+          globalcors:
+            cors-configurations:
+              "[/**]":
+                allowedOrigins:
+                  - http://localhost:4200
+                allowedMethods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowedHeaders:
+                  - "*"

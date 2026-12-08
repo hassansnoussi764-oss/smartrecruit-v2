@@ -11,7 +11,11 @@ smartrecruit/
 ├── backend/smartrecruit/
 │   ├── auth-service/   users, login, JWT (port 8081)
 │   ├── cv-service/     CV upload, storage, analysis result (port 8082)
-│   └── offer-service/  companies, job offers, external offers, skills endpoints (port 8084)
+│   ├── offer-service/  companies, job offers, external offers, skills endpoints (port 8084)
+│   └── infra/
+│       ├── config-server/   centralized Spring configuration (port 8888)
+│       ├── eureka-server/   service registry (port 8761)
+│       └── gateway-service/ API gateway (port 8080)
 ├── ocr-service/        Python service: PDF to text to structured data (port 8083)
 ├── frontend/           Angular web app (port 4200)
 └── README.md
@@ -25,18 +29,47 @@ Candidate flow: a candidate uploads a PDF through the Angular app. `cv-service` 
 - Java 21 and Maven (IntelliJ IDEA recommended for the Spring Boot code)
 - Node.js 24 (or 22.22.3 and newer) and the Angular CLI: `npm install -g @angular/cli` (VS Code recommended for the front end)
 - Python 3.10 or newer
-- MongoDB Community Server, installed locally and running on `localhost:27017` (Docker is not needed)
+- Docker Desktop for the local MongoDB and Kafka containers, or equivalent services on the configured ports
 - A free Gemini API key from Google AI Studio (for `ocr-service`)
 
-### 1. MongoDB
+### 1. MongoDB and Kafka
 
-Start a local MongoDB server on `localhost:27017`, or use the provided Compose file:
+Start the local MongoDB database and Kafka broker:
 
 ```powershell
 docker compose -f backend\smartrecruit\docker-compose.yml up -d
 ```
 
-### 2. Back end services
+MongoDB is exposed on `27017`; Kafka is exposed on `9092`.
+
+### 2. Spring Cloud infrastructure
+
+Run each command in its own PowerShell terminal. The Maven wrapper in `auth-service` is reused to launch the infrastructure modules:
+
+```powershell
+cd backend\smartrecruit\auth-service
+.\mvnw.cmd -f ..\infra\config-server\pom.xml spring-boot:run
+```
+
+In another terminal:
+
+```powershell
+cd backend\smartrecruit\auth-service
+.\mvnw.cmd -f ..\infra\eureka-server\pom.xml spring-boot:run
+```
+
+Then start the gateway in another terminal:
+
+```powershell
+cd backend\smartrecruit\auth-service
+.\mvnw.cmd -f ..\infra\gateway-service\pom.xml spring-boot:run
+```
+
+Config Server is available at `http://localhost:8888`; Eureka dashboard at `http://localhost:8761`; the API Gateway at `http://localhost:8085` (the default avoids the commonly occupied port 8080). Static API routes go through the gateway. Discovery routes use `http://localhost:8085/{service-id}/...`, for example `/offer-service/api/offres/competences`. Direct service ports remain available for development.
+
+An importable Postman collection for infrastructure checks, protected API calls, and the Kafka notification flow is at `backend\smartrecruit\postman\SmartRecruit-SOA.postman_collection.json`. Set its candidate credentials and a published `offerId` before running the candidate flow. Kafka delivery is asynchronous, so wait a few seconds after submitting before fetching notifications.
+
+### 3. Back end services
 
 Run each service in its own terminal (or run its Spring Boot application from IntelliJ):
 
@@ -58,7 +91,7 @@ get the api key from https://console.groq.com/home
 
 The CV API starts at `http://localhost:8082`. Installed Maven can also be used with `mvn spring-boot:run`.
 
-### 3. Offers service
+### 4. Offers service
 
 **Offers — port 8084:**
 
@@ -67,9 +100,9 @@ cd backend\smartrecruit\offer-service
 .\mvnw.cmd spring-boot:run
 ```
 
-`offer-service` uses the same JWT secret as the other services. External offers are translated to English through `ocr-service`, so start the OCR service (step 4) before using the external offers page. See the "offer-service" API section below.
+`offer-service` uses the same JWT secret as the other services. External offers are translated to English through `ocr-service`, so start the OCR service (step 5) before using the external offers page. See the "offer-service" API section below.
 
-### 4. OCR service
+### 5. OCR service
 
 In PowerShell:
 
@@ -94,7 +127,7 @@ $s = Read-Host "Gemini API key" -AsSecureString
 $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $s).Password
 ```
 
-### 5. Front end
+### 6. Front end
 
 ```bash
 cd frontend
@@ -102,7 +135,7 @@ npm install
 ng serve
 ```
 
-Open `http://localhost:4200`. Keep the auth, CV, offers, OCR and frontend services running in their respective terminals.
+Open `http://localhost:4200`. Keep MongoDB, Kafka, Config Server, Eureka, Gateway, auth, CV, offers, OCR and frontend services running in their respective terminals.
 
 ### Configuration
 
@@ -121,11 +154,18 @@ Spring configuration is in each service's `src/main/resources/application.yml`. 
 | `GEMINI_MODEL` | ocr-service | Gemini model name | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODELS` | ocr-service | Comma-separated fallback model names | Empty |
 | `MONGODB_URI` | offer-service | MongoDB connection | `mongodb://localhost:27017/smartrecruit_offers` |
-| `OFFER_SERVICE_URL` | auth-service and cv-service | offer-service URL for application-scoped recruiter candidate lookups | `http://localhost:8084` |
+| `OFFER_SERVICE_URL` | auth-service and cv-service | Offer service base URL; `http://offer-service` uses Eureka discovery | `http://offer-service` |
+| `CONFIG_SERVER_URL` | Spring services and gateway | Spring Config Server base URL | `http://localhost:8888` |
+| `EUREKA_SERVER_URL` | Eureka clients and gateway | Eureka registry URL | `http://localhost:8761/eureka/` |
+| `GATEWAY_PORT` | gateway-service | API Gateway HTTP port | `8085` |
+| `KAFKA_BOOTSTRAP_SERVERS` | auth-service and offer-service | Kafka broker address | `localhost:9092` |
+| `APPLICATION_CREATED_TOPIC` | auth-service and offer-service | Topic for application-submitted events | `applications.created` |
 | `JWT_SECRET` | offer-service | Must be the same value as in auth-service and cv-service | Development key in `application.yml` |
 | `OCR_URL` | offer-service | OCR service base URL, used to translate external offers | `http://localhost:8083` |
 | `JOOBLE_API_KEY` | offer-service | Optional Jooble key (the Jooble provider is disabled by default) | Empty |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | offer-service | Optional Adzuna keys (the Adzuna provider is disabled by default) | Empty |
+
+With Eureka running, `auth-service` and `cv-service` resolve `offer-service` by its registry name. To run those services without Eureka, set `OFFER_SERVICE_URL=http://localhost:8084` in their terminal sessions.
 
 ## Security and privacy
 
@@ -156,6 +196,7 @@ Spring configuration is in each service's `src/main/resources/application.yml`. 
 | POST | `/api/auth/login` | Public | Returns a JWT and the user |
 | GET | `/api/auth/me` | Logged in | Current user |
 | GET | `/api/admin/utilisateurs` | Admin | List all users |
+| GET | `/api/notifications/applications` | Candidate | List application-submitted notifications received through Kafka |
 
 Protected endpoints require a bearer token in the `Authorization` header.
 

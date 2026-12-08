@@ -1,14 +1,9 @@
 package tn.iset.smartrecruit.cv_service.service;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
-import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClient;
 import tn.iset.smartrecruit.cv_service.dto.OcrResponse;
 import tn.iset.smartrecruit.cv_service.model.AnalyseCv;
 import tn.iset.smartrecruit.cv_service.model.Profil;
@@ -16,23 +11,20 @@ import tn.iset.smartrecruit.cv_service.repository.AnalyseRepository;
 import tn.iset.smartrecruit.cv_service.repository.ProfilRepository;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
 
 @Component
 public class AnalyseurCv {
-    private final RestClient rest;
+    private final OcrServiceClient ocrClient;
     private final AnalyseRepository analyses;
     private final ProfilRepository profils;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AnalyseurCv.class);
 
-    public AnalyseurCv(@Value("${app.ocr-url}") String ocrUrl,
+    public AnalyseurCv(OcrServiceClient ocrClient,
                        AnalyseRepository analyses, ProfilRepository profils) {
-        var factory = new JdkClientHttpRequestFactory();
-        factory.setReadTimeout(Duration.ofMinutes(5));
-        this.rest = RestClient.builder().baseUrl(ocrUrl).requestFactory(factory).build();
+        this.ocrClient = ocrClient;
         this.analyses = analyses;
         this.profils = profils;
     }
@@ -40,11 +32,7 @@ public class AnalyseurCv {
     @Async
     public void lancer(AnalyseCv analyse, Path pdf) {
         try {
-            var body = new LinkedMultiValueMap<String, Object>();
-            body.add("file", new FileSystemResource(pdf));
-            OcrResponse res = rest.post().uri("/analyse")
-                    .contentType(MediaType.MULTIPART_FORM_DATA).body(body)
-                    .retrieve().body(OcrResponse.class);
+            OcrResponse res = ocrClient.analyze(pdf);
             var d = res.donnees();
 
             // un nouveau CV remplace le brouillon, mais on garde les sections ajoutées à la main
