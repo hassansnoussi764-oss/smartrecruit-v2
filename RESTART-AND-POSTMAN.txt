@@ -1,0 +1,124 @@
+SMARTRECRUIT LOCAL RESTART CHECKLIST (Windows CMD)
+=================================================
+
+Use a separate CMD window for every command marked TERMINAL.
+Keep each server window open while running the next one.
+Do not use Docker for Kafka or MongoDB.
+
+IMPORTANT KAFKA NOTES
+--------------------
+- Kafka storage has already been formatted in:
+  C:\Users\user\kafka-smartrecruit-data
+- config\server.properties must keep this setting:
+  log.dirs=C:/Users/user/kafka-smartrecruit-data
+- Do NOT run kafka-storage format again after restart.
+- The log.cleaner.enable=false setting may remain in server.properties
+  for this local test setup.
+- Kafka 4.4 needs KAFKA_HEAP_OPTS set in the same CMD window before start
+  to avoid the missing-WMIC launcher error.
+
+1. CHECK / START MONGODB
+------------------------
+MongoDB Compass is only the client; MongoDB Server must be running.
+Check the Windows service:
+
+  powershell -Command "Get-Service *Mongo*"
+
+If the MongoDB service is stopped, start it:
+
+  powershell -Command "Start-Service MongoDB"
+
+Check the port:
+
+  powershell -Command "Test-NetConnection localhost -Port 27017"
+
+Continue when TcpTestSucceeded is True.
+
+2. START KAFKA (TERMINAL 1)
+---------------------------
+  cd /d C:\kafka\kafka_2.13-4.4.0
+  set KAFKA_HEAP_OPTS=-Xms1G -Xmx1G
+  bin\windows\kafka-server-start.bat config\server.properties
+
+Wait for "Kafka Server started". Leave this window open.
+
+3. ENSURE THE TOPIC EXISTS (TERMINAL 2)
+---------------------------------------
+  cd /d C:\kafka\kafka_2.13-4.4.0
+  bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --create --if-not-exists --topic applications.created --partitions 1 --replication-factor 1
+
+4. WATCH KAFKA EVENTS (TERMINAL 3)
+----------------------------------
+  cd /d C:\kafka\kafka_2.13-4.4.0
+  bin\windows\kafka-console-consumer.bat --bootstrap-server localhost:9092 --topic applications.created --from-beginning
+
+No output is expected until an event is published. Leave this window open.
+
+5. START CONFIG SERVER (TERMINAL 4)
+-----------------------------------
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\auth-service
+  mvnw.cmd -f ..\infra\config-server\pom.xml spring-boot:run
+
+Wait for Started ConfigServerApplication. Leave this window open.
+
+6. START EUREKA (TERMINAL 5)
+----------------------------
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\auth-service
+  mvnw.cmd -f ..\infra\eureka-server\pom.xml spring-boot:run
+
+Wait for Started EurekaServerApplication. Leave this window open.
+
+7. START API GATEWAY (TERMINAL 6)
+---------------------------------
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\auth-service
+  mvnw.cmd -f ..\infra\gateway-service\pom.xml spring-boot:run
+
+Wait for Started GatewayApplication. Gateway: http://localhost:8085
+
+8. START AUTH SERVICE (TERMINAL 7)
+----------------------------------
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\auth-service
+  mvnw.cmd spring-boot:run
+
+Wait for Started AuthServiceApplication. It should subscribe to
+applications.created and be assigned applications.created-0.
+
+9. START OFFER SERVICE (TERMINAL 8)
+-----------------------------------
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\offer-service
+  mvnw.cmd spring-boot:run
+
+Wait for Started OffersServiceApplication.
+
+10. OPTIONAL: START CV SERVICE (TERMINAL 9)
+--------------------------------------------
+Not required for the Kafka application-notification test.
+
+  cd /d C:\Hassan_Snoussi_ISET_B\DSI33\SAO\smartrecruit_v2\Smart-Recruit-AI\backend\smartrecruit\cv-service
+  mvnw.cmd spring-boot:run
+
+11. POSTMAN KAFKA TEST
+----------------------
+Import this collection:
+  backend\smartrecruit\postman\SmartRecruit-SOA.postman_collection.json
+
+Collection baseUrl should be:
+  http://localhost:8085
+
+Run Infrastructure requests first. For the candidate flow, an existing
+candidate account and at least one PUBLISHED offer are required.
+
+Run these requests one at a time:
+  1. Login as candidate
+  2. Find a published offer and save its ID
+  3. Submit application and publish Kafka event
+  4. Wait about 5 seconds
+  5. Read notifications consumed from Kafka
+
+The collection saves candidateToken, offerId, and applicationId automatically.
+Expected: the Kafka consumer window prints a JSON event, and Auth Service logs
+"Stored application notification for candidate ...".
+
+If Kafka errors with file access/permission denied under C:\tmp, stop the
+broker and verify that server.properties still points log.dirs to the new
+user-profile folder above. Do not delete the old C:\tmp data directory.
